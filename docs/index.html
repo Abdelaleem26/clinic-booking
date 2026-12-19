@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>نظام حجز مواعيد العيادة — نسخة تجريبية</title>
+<style>
+* { box-sizing: border-box; }
+body { margin:0; font-family:"Segoe UI",Tahoma,Arial,sans-serif; background:#f5f7fa; color:#1c2733; line-height:1.6; }
+.container { max-width:960px; margin:0 auto; padding:16px; }
+.container.narrow { max-width:520px; }
+h1 { font-size:1.5rem; margin:.5rem 0; } h2 { font-size:1.15rem; margin:0 0 .5rem; }
+.card { background:#fff; border:1px solid #e2e8ee; border-radius:12px; padding:16px; margin:12px 0; display:flex; flex-direction:column; gap:12px; }
+label,.label { display:flex; flex-direction:column; gap:4px; font-weight:600; font-size:.95rem; }
+input,select { font:inherit; padding:10px; border:1px solid #e2e8ee; border-radius:8px; background:#f5f7fa; color:#1c2733; }
+.btn { font:inherit; padding:10px 16px; border-radius:8px; border:1px solid #e2e8ee; background:#fff; color:#1c2733; cursor:pointer; text-align:center; }
+.btn.primary { background:#0e7c86; border-color:#0e7c86; color:#fff; }
+.btn.danger { background:#c0392b; border-color:#c0392b; color:#fff; }
+.btn.small { padding:4px 10px; font-size:.85rem; }
+.slots { display:grid; grid-template-columns:repeat(auto-fill,minmax(80px,1fr)); gap:8px; }
+.slot { font:inherit; padding:10px 0; border-radius:8px; border:1px solid #0e7c86; background:transparent; color:#0e7c86; cursor:pointer; }
+.slot.active { background:#0e7c86; color:#fff; }
+.error { color:#c0392b; margin:0; } .muted { color:#6b7a89; } .small { font-size:.85rem; } .center { text-align:center; }
+.code { font-family:ui-monospace,Consolas,monospace; letter-spacing:1px; }
+.code.big { font-size:2rem; font-weight:700; margin:0; color:#0e7c86; }
+dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0; } dt { color:#6b7a89; } dd { margin:0; font-weight:600; }
+.row { display:flex; gap:8px; flex-wrap:wrap; }
+.badge { padding:2px 10px; border-radius:99px; font-size:.8rem; font-weight:600; }
+.badge.pending { background:#fff3cd; color:#7a5b00; } .badge.confirmed { background:#d4f4e0; color:#146c3a; } .badge.cancelled { background:#f8d7da; color:#842029; }
+.topbar { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-bottom:1px solid #e2e8ee; padding-bottom:8px; }
+.topbar nav { display:flex; gap:4px; flex-wrap:wrap; }
+.topbar nav button { font:inherit; padding:6px 12px; border:0; border-radius:8px; background:transparent; color:#1c2733; cursor:pointer; }
+.topbar nav button.active { background:#0e7c86; color:#fff; }
+.table-wrap { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #e2e8ee; border-radius:12px; }
+th,td { padding:8px 10px; text-align:right; border-bottom:1px solid #e2e8ee; white-space:nowrap; }
+th { font-size:.85rem; color:#6b7a89; }
+td.actions { display:flex; gap:6px; }
+.timeline { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.timeline li { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; border-inline-start:4px solid #e2e8ee; }
+.timeline li.booked { border-color:#0e7c86; background:rgba(14,124,134,.08); }
+.timeline .time { font-variant-numeric:tabular-nums; min-width:110px; } .grow { flex:1; }
+.demo { background:#fff3cd; color:#7a5b00; text-align:center; padding:8px 12px; font-size:.9rem; font-weight:600; }
+a { color:#0e7c86; }
+</style>
+</head>
+<body>
+<div class="demo">نسخة تجريبية للعرض — البيانات اللي هنا تجريبية وبتتخزن في متصفحك بس. المشروع الكامل Laravel وReact في الريبو.</div>
+<div id="app"></div>
+<script>
+const doctor = { name: 'د. أحمد سامي', specialty: 'باطنة' };
+const statusText = { pending:'في الانتظار', confirmed:'مؤكد', cancelled:'ملغي' };
+const dayNames = ['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+const weekDays = [6,0,1,2,3,4,5];
+const todayStr = (add=0) => { const d=new Date(); d.setDate(d.getDate()+add); return d.toLocaleDateString('en-CA'); };
+
+let hours = JSON.parse(localStorage.getItem('demoHours') || 'null') || weekDays.map(w => ({ weekday:w, start:'09:00', end:'17:00', slot:30, off: w===5 }));
+let appts = JSON.parse(localStorage.getItem('demoAppts') || 'null');
+if (!appts) {
+  appts = [
+    { code:'DEMO1001', name:'محمد علي', phone:'01012345678', date:todayStr(), time:'10:00', status:'confirmed' },
+    { code:'DEMO1002', name:'سارة محمود', phone:'01123456789', date:todayStr(), time:'11:30', status:'pending' },
+    { code:'DEMO1003', name:'خالد حسن', phone:'01234567890', date:todayStr(1), time:'09:30', status:'pending' }
+  ];
+  save();
+}
+let user = JSON.parse(sessionStorage.getItem('demoUser') || 'null');
+function save(){ localStorage.setItem('demoAppts', JSON.stringify(appts)); localStorage.setItem('demoHours', JSON.stringify(hours)); }
+const app = document.getElementById('app');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const badge = s => `<span class="badge ${s}">${statusText[s]}</span>`;
+
+function slotsFor(date){
+  const wd = new Date(date+'T12:00:00').getDay();
+  const h = hours.find(x=>x.weekday===wd);
+  if (!h || h.off) return [];
+  const out=[]; let [hh,mm]=h.start.split(':').map(Number);
+  const [eh,em]=h.end.split(':').map(Number);
+  while (hh*60+mm + h.slot <= eh*60+em){
+    const t = String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');
+    if (!appts.some(a=>a.date===date && a.time===t && a.status!=='cancelled')) out.push(t);
+    mm+=h.slot; hh+=Math.floor(mm/60); mm%=60;
+  }
+  return out;
+}
+
+let selDate='', selTime='';
+function booking(){
+  app.innerHTML = `<main class="container narrow">
+    <h1>احجز موعدك</h1>
+    <p class="muted">${doctor.name} — ${doctor.specialty}</p>
+    <form class="card" id="f">
+      <label>١. اختار اليوم <input type="date" id="date" min="${todayStr()}" value="${selDate}" required></label>
+      <div id="slotBox"></div>
+      <div id="who"></div>
+      <p class="error" id="err"></p>
+    </form>
+    <p class="muted small"><a href="#" id="loginLink">دخول الموظفين</a></p>
+  </main>`;
+  document.getElementById('loginLink').onclick = e => { e.preventDefault(); login(); };
+  document.getElementById('date').onchange = e => { selDate=e.target.value; selTime=''; drawSlots(); };
+  if (selDate) drawSlots();
+  document.getElementById('f').onsubmit = e => {
+    e.preventDefault();
+    const name=document.getElementById('name').value.trim(), phone=document.getElementById('phone').value.trim();
+    if (!/^01[0-9]{9}$/.test(phone)) { document.getElementById('err').textContent='اكتب رقم تليفون مصري صح (11 رقم يبدأ بـ01).'; return; }
+    const code = Math.random().toString(36).slice(2,10).toUpperCase();
+    const a = { code, name, phone, date:selDate, time:selTime, status:'pending' };
+    appts.push(a); save(); confirmation(a);
+  };
+}
+function drawSlots(){
+  const box=document.getElementById('slotBox'), who=document.getElementById('who');
+  const slots=slotsFor(selDate);
+  box.innerHTML = `<div class="label">٢. اختار الوقت</div>` + (slots.length
+    ? `<div class="slots">${slots.map(t=>`<button type="button" class="slot ${t===selTime?'active':''}" data-t="${t}">${t}</button>`).join('')}</div>`
+    : `<p class="muted">مفيش مواعيد متاحة في اليوم ده، جرّب يوم تاني.</p>`);
+  box.querySelectorAll('.slot').forEach(b=>b.onclick=()=>{ selTime=b.dataset.t; drawSlots(); });
+  who.innerHTML = selTime ? `
+    <label>٣. اسمك <input id="name" placeholder="الاسم بالكامل" required minlength="2"></label>
+    <label>رقم التليفون <input id="phone" placeholder="01012345678" inputmode="tel" required></label>
+    <button class="btn primary">٤. تأكيد الحجز الساعة ${selTime}</button>` : '';
+}
+function confirmation(a){
+  app.innerHTML = `<main class="container narrow">
+    <div class="card center">
+      <h1>${a.status==='cancelled' ? 'الحجز ملغي' : 'تم الحجز ✅'}</h1>
+      <p class="muted">رقم الحجز</p>
+      <p class="code big">${a.code}</p>
+      <dl>
+        <dt>الاسم</dt><dd>${esc(a.name)}</dd>
+        <dt>الدكتور</dt><dd>${doctor.name}</dd>
+        <dt>اليوم</dt><dd>${a.date}</dd>
+        <dt>الوقت</dt><dd>${a.time}</dd>
+        <dt>الحالة</dt><dd>${badge(a.status)}</dd>
+      </dl>
+      ${a.status!=='cancelled' ? '<button class="btn danger" id="cancel">إلغاء الحجز</button>' : ''}
+      <button class="btn" id="again">حجز جديد</button>
+    </div>
+  </main>`;
+  document.getElementById('again').onclick = () => { selDate=''; selTime=''; booking(); };
+  const c=document.getElementById('cancel');
+  if (c) c.onclick = () => { a.status='cancelled'; save(); confirmation(a); };
+}
+function login(){
+  app.innerHTML = `<main class="container narrow">
+    <h1>دخول الموظفين</h1>
+    <form class="card" id="f">
+      <label>الإيميل <input id="email" type="email" placeholder="admin@clinic.test" required></label>
+      <label>الباسورد <input id="pass" type="password" placeholder="أي باسورد في النسخة التجريبية" required></label>
+      <button class="btn primary">دخول</button>
+      <p class="muted small">حسابات التجربة: admin@clinic.test للأدمن، وreception@clinic.test للاستقبال. أي باسورد يدخل.</p>
+      <p class="error" id="err"></p>
+    </form>
+    <p class="muted small"><a href="#" id="back">رجوع لصفحة الحجز</a></p>
+  </main>`;
+  document.getElementById('back').onclick = e => { e.preventDefault(); booking(); };
+  document.getElementById('f').onsubmit = e => {
+    e.preventDefault();
+    const email=document.getElementById('email').value.trim().toLowerCase();
+    if (email==='admin@clinic.test') user={name:'الأدمن', role:'admin'};
+    else if (email==='reception@clinic.test') user={name:'الاستقبال', role:'reception'};
+    else { document.getElementById('err').textContent='الإيميل ده مش من حسابات التجربة.'; return; }
+    sessionStorage.setItem('demoUser', JSON.stringify(user));
+    admin('appts');
+  };
+}
+function topbar(active){
+  return `<div class="topbar">
+    <strong>لوحة العيادة — ${user.name}</strong>
+    <nav>
+      <button data-v="appts" class="${active==='appts'?'active':''}">الحجوزات</button>
+      <button data-v="today" class="${active==='today'?'active':''}">مواعيد النهارده</button>
+      <button data-v="hours" class="${active==='hours'?'active':''}">أوقات العمل</button>
+      <button data-v="out">خروج</button>
+    </nav>
+  </div>`;
+}
+function admin(view){
+  if (!user) return login();
+  let body='';
+  if (view==='appts'){
+    const rows=[...appts].sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(a=>`<tr>
+      <td class="code">${a.code}</td><td>${esc(a.name)}</td><td>${esc(a.phone)}</td><td>${a.date}</td><td>${a.time}</td><td>${badge(a.status)}</td>
+      <td class="actions">${a.status==='pending'?`<button class="btn small" data-ok="${a.code}">تأكيد</button>`:''}${a.status!=='cancelled'?`<button class="btn small danger" data-no="${a.code}">إلغاء</button>`:''}</td></tr>`).join('');
+    body=`<h1>الحجوزات</h1><div class="table-wrap"><table><thead><tr><th>رقم الحجز</th><th>المريض</th><th>التليفون</th><th>التاريخ</th><th>الوقت</th><th>الحالة</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="7">مفيش حجوزات لسه.</td></tr>'}</tbody></table></div>`;
+  } else if (view==='today'){
+    const list=appts.filter(a=>a.date===todayStr() && a.status!=='cancelled').sort((a,b)=>a.time.localeCompare(b.time));
+    body=`<h1>مواعيد النهارده <span class="muted small">${todayStr()}</span></h1><h2>${doctor.name}</h2>
+      <ul class="timeline">${list.map(a=>`<li class="booked"><span class="time">${a.time}</span><span class="grow">${esc(a.name)} — ${esc(a.phone)}</span>${badge(a.status)}</li>`).join('')||'<li>مفيش مواعيد النهارده.</li>'}</ul>`;
+  } else {
+    const canEdit = user.role==='admin';
+    const rows=hours.map((h,i)=>`<tr><td>${dayNames[h.weekday]}</td>
+      <td>${h.off?'إجازة':`<input type="time" value="${h.start}" data-i="${i}" data-k="start" ${canEdit?'':'disabled'}>`}</td>
+      <td>${h.off?'':`<input type="time" value="${h.end}" data-i="${i}" data-k="end" ${canEdit?'':'disabled'}>`}</td>
+      <td>${h.off?'':`<input type="number" value="${h.slot}" min="5" step="5" style="width:80px" data-i="${i}" data-k="slot" ${canEdit?'':'disabled'}>`}</td>
+      <td>${canEdit?`<button class="btn small" data-off="${i}">${h.off?'تشغيل':'إجازة'}</button>`:''}</td></tr>`).join('');
+    body=`<h1>أوقات العمل</h1>${canEdit?'':'<p class="muted small">الاستقبال يشوف بس، التعديل للأدمن.</p>'}
+      <div class="table-wrap"><table><thead><tr><th>اليوم</th><th>من</th><th>إلى</th><th>مدة الجلسة (دقيقة)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  app.innerHTML=`<main class="container">${topbar(view)}${body}</main>`;
+  app.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+    if (b.dataset.v==='out'){ user=null; sessionStorage.removeItem('demoUser'); booking(); }
+    else admin(b.dataset.v);
+  });
+  app.querySelectorAll('[data-ok]').forEach(b=>b.onclick=()=>{ appts.find(a=>a.code===b.dataset.ok).status='confirmed'; save(); admin('appts'); });
+  app.querySelectorAll('[data-no]').forEach(b=>b.onclick=()=>{ appts.find(a=>a.code===b.dataset.no).status='cancelled'; save(); admin('appts'); });
+  app.querySelectorAll('input[data-k]').forEach(inp=>inp.onchange=()=>{ const h=hours[+inp.dataset.i]; h[inp.dataset.k]=inp.dataset.k==='slot'?+inp.value:inp.value; save(); });
+  app.querySelectorAll('[data-off]').forEach(b=>b.onclick=()=>{ const h=hours[+b.dataset.off]; h.off=!h.off; save(); admin('hours'); });
+}
+booking();
+</script>
+</body>
+</html>
